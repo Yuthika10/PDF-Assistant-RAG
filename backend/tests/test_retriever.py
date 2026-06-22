@@ -30,7 +30,7 @@ def test_retrieve_fans_out_transformed_queries_and_merges_duplicates(monkeypatch
     monkeypatch.setattr(retriever, "embed_query", lambda query: f"embedding:{query}")
     monkeypatch.setattr(retriever, "get_reranker", lambda: None)
 
-    def fake_query_chunks(query_embedding, user_id, document_id=None, top_k=10):
+    def fake_query_chunks(query_embedding, user_id, document_id=None, document_ids=None, top_k=10):
         searched_queries.append(query_embedding)
         if query_embedding == "embedding:taxes":
             return [

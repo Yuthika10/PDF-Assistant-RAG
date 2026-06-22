@@ -108,28 +108,42 @@ def query_bm25(
     query: str,
     user_id: str,
     document_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
     top_k: int = 10,
 ) -> List[Dict[str, Any]]:
     """
     Query BM25 index(es) for relevant chunks.
+
+    If document_id is given, query that single index. If document_ids is given,
+    query exactly those documents' indexes. If neither, query all of the user's
+    indexes. document_id takes precedence over document_ids.
     """
     if BM25Okapi is None:
         return []
 
     tokenized_query = tokenize(query)
-    
+
     if document_id:
         path = get_bm25_path(user_id, document_id)
         return _query_single_index(path, tokenized_query, top_k)
-    
-    # If no document_id, query all documents for this user
+
+    if document_ids:
+        # Query only the indexes for the requested documents
+        all_results = []
+        for doc_id in document_ids:
+            path = get_bm25_path(user_id, doc_id)
+            all_results.extend(_query_single_index(path, tokenized_query, top_k))
+        all_results.sort(key=lambda x: x["score"], reverse=True)
+        return all_results[:top_k]
+
+    # If neither, query all documents for this user
     user_dir = get_bm25_dir(user_id)
     all_results = []
-    
+
     for path in glob.glob(os.path.join(user_dir, "*.pkl")):
         results = _query_single_index(path, tokenized_query, top_k)
         all_results.extend(results)
-        
+
     # Sort all results by score and take top_k
     all_results.sort(key=lambda x: x["score"], reverse=True)
     return all_results[:top_k]

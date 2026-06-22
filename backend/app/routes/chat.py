@@ -261,17 +261,16 @@ def get_session_history(
 
     return ChatHistoryResponse(messages=formatted, document_id=None)
 
-
-def generate_answer(question: str, user_id: str, document_id: Optional[str] = None, hf_token: Optional[str] = None, top_k: Optional[int] = None, chat_history: Optional[list] = None):
+def generate_answer(question: str, user_id: str, document_id: Optional[str] = None,document_ids: Optional[List[str]] = None, hf_token: Optional[str] = None, top_k: Optional[int] = None, chat_history: Optional[list] = None):
     from app.rag.agent import generate_answer as _generate_answer
 
-    return _generate_answer(question=question, user_id=user_id, document_id=document_id, hf_token=hf_token, top_k=top_k, chat_history=chat_history)
+    return _generate_answer(question=question, user_id=user_id, document_id=document_id, document_ids=document_ids, hf_token=hf_token, top_k=top_k, chat_history=chat_history)
 
 
-def generate_answer_stream(question: str, user_id: str, document_id: Optional[str] = None, hf_token: Optional[str] = None, top_k: Optional[int] = None, chat_history: Optional[list] = None):
+def generate_answer_stream(question: str, user_id: str, document_id: Optional[str] = None, document_ids: Optional[List[str]] = None, hf_token: Optional[str] = None, top_k: Optional[int] = None, chat_history: Optional[list] = None):
     from app.rag.agent import generate_answer_stream as _generate_answer_stream
 
-    return _generate_answer_stream(question=question, user_id=user_id, document_id=document_id, hf_token=hf_token, top_k=top_k, chat_history=chat_history)
+    return _generate_answer_stream(question=question, user_id=user_id, document_id=document_id, document_ids=document_ids, hf_token=hf_token, top_k=top_k, chat_history=chat_history)
 
 
 @router.post(
@@ -318,6 +317,30 @@ def ask_question(
             # Update last_accessed_at timestamp
             doc.last_accessed_at = datetime.now(timezone.utc)
             db.commit()
+            
+        # Validate documents if multiple specified
+        elif payload.document_ids:
+            docs = db.query(Document).filter(
+                Document.id.in_(payload.document_ids),
+                Document.user_id == user.id,
+                Document.is_deleted.is_(False),
+            ).all()
+
+            found_ids = {doc.id for doc in docs}
+            missing = [doc_id for doc_id in payload.document_ids if doc_id not in found_ids]
+            if missing:
+                raise HTTPException(status_code=404, detail="One or more documents not found")
+
+            not_ready = [doc.original_name for doc in docs if doc.status != "ready"]
+            if not_ready:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Some documents are still processing: {', '.join(not_ready)}. Please wait.",
+                )
+
+            for doc in docs:
+                doc.last_accessed_at = datetime.now(timezone.utc)
+            db.commit()
 
         # Resolve or create session
         session_id = payload.session_id
@@ -348,6 +371,7 @@ def ask_question(
             question=payload.question,
             user_id=user.id,
             document_id=payload.document_id,
+            document_ids=payload.document_ids,
             hf_token=user.hf_token,
             top_k=payload.top_k,
             chat_history=chat_history,
@@ -407,6 +431,30 @@ def ask_question_stream(
         # Update last_accessed_at timestamp
         doc.last_accessed_at = datetime.now(timezone.utc)
         db.commit()
+        
+    # Validate documents if multiple specified
+    elif payload.document_ids:
+        docs = db.query(Document).filter(
+            Document.id.in_(payload.document_ids),
+            Document.user_id == user.id,
+            Document.is_deleted.is_(False),
+        ).all()
+
+        found_ids = {doc.id for doc in docs}
+        missing = [doc_id for doc_id in payload.document_ids if doc_id not in found_ids]
+        if missing:
+            raise HTTPException(status_code=404, detail="One or more documents not found")
+
+        not_ready = [doc.original_name for doc in docs if doc.status != "ready"]
+        if not_ready:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Some documents are still processing: {', '.join(not_ready)}. Please wait.",
+            )
+
+        for doc in docs:
+            doc.last_accessed_at = datetime.now(timezone.utc)
+        db.commit()
 
     started_at = time.perf_counter()
 
@@ -448,6 +496,7 @@ def ask_question_stream(
                 question=payload.question,
                 user_id=user.id,
                 document_id=payload.document_id,
+                document_ids=payload.document_ids,
                 hf_token=user.hf_token,
                 top_k=payload.top_k,
                 chat_history=chat_history,
